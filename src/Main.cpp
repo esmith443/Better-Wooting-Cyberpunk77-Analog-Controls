@@ -1,9 +1,14 @@
 #include "Core.hpp"
+#include "GameCompat.hpp"
 #include "Log.hpp"
 #include "Natives.hpp"
 #include "Version.hpp"
 
 #include <RED4ext/RED4ext.hpp>
+
+#include <cwctype>
+#include <filesystem>
+#include <string>
 
 namespace
 {
@@ -31,6 +36,74 @@ void LogToRed4ext(WA::Log::Level aLevel, const char* aMessage)
     }
 }
 
+uintptr_t ResolveAddress(uint32_t aHash)
+{
+    static const auto resolve = []() -> WA::GameCompat::ResolveFn {
+        const auto module = GetModuleHandleW(L"RED4ext.dll");
+        if (!module)
+            return nullptr;
+        return reinterpret_cast<WA::GameCompat::ResolveFn>(GetProcAddress(module, "RED4ext_ResolveAddress"));
+    }();
+    return resolve ? resolve(aHash) : 0;
+}
+
+std::filesystem::path ModuleDirectory(HMODULE aModule)
+{
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(aModule, path, MAX_PATH);
+    return std::filesystem::path(path).parent_path();
+}
+
+std::string GameVersion()
+{
+    const auto* runtime = s_sdk ? s_sdk->runtime : nullptr;
+    if (!runtime)
+        return "unknown";
+    return std::to_string(runtime->major) + "." + std::to_string(runtime->minor) + "." +
+           std::to_string(runtime->patch);
+}
+
+std::filesystem::path FindOldScripts()
+{
+    const auto root = ModuleDirectory(nullptr).parent_path().parent_path() / L"r6" / L"scripts";
+    std::error_code error;
+    std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied,
+                                                     error);
+    for (const std::filesystem::recursive_directory_iterator end; !error && it != end; it.increment(error))
+    {
+        std::wstring name = it->path().filename().wstring();
+        for (auto& c : name)
+            c = static_cast<wchar_t>(std::towlower(c));
+        if (name.starts_with(L"wootinganalog.") && name.ends_with(L".reds") && it->is_regular_file(error))
+            return it->path();
+    }
+    return {};
+}
+
+void AddScripts(const std::filesystem::path& aOldScripts)
+{
+    if (!aOldScripts.empty())
+    {
+        WA_LOG_WARN("Using old scripts from %s. Delete them, this version brings its own.",
+                    aOldScripts.parent_path().string().c_str());
+        return;
+    }
+
+    std::error_code error;
+    const auto scripts = ModuleDirectory(s_handle) / L"scripts";
+    if (!std::filesystem::exists(scripts, error))
+    {
+        WA_LOG_ERROR("Scripts folder missing: %s", scripts.string().c_str());
+        return;
+    }
+    if (!s_sdk->scripts || !s_sdk->scripts->Add(s_handle, scripts.c_str()))
+    {
+        WA_LOG_ERROR("RED4ext did not accept the scripts folder %s", scripts.string().c_str());
+        return;
+    }
+    WA_LOG_INFO("Scripts: %s", scripts.string().c_str());
+}
+
 bool OnRunningUpdate(RED4ext::CGameApplication*)
 {
     WA::Core::OnRunningUpdate();
@@ -54,6 +127,21 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
         s_sdk = aSdk;
         WA::Log::SetSink(&LogToRed4ext);
 
+        WA::GameCompat::SetResolver(&ResolveAddress);
+        const auto report = WA::GameCompat::Check();
+        const auto oldScripts = FindOldScripts();
+        if (report.mode == WA::GameCompat::Mode::Unsupported)
+        {
+            WA_LOG_ERROR("%s %s is off: game %s is not supported yet (missing %s). The game runs without it.",
+                         WA_MOD_NAME, WA_VERSION_STRING, GameVersion().c_str(), report.missing.c_str());
+            if (!oldScripts.empty())
+                WA_LOG_ERROR("Delete %s or RED4ext will close the game over its missing script functions.",
+                             oldScripts.parent_path().string().c_str());
+            break;
+        }
+        WA_LOG_INFO("Game %s, %s engine layout", GameVersion().c_str(), WA::GameCompat::ModeName(report.mode));
+
+        AddScripts(oldScripts);
         RED4ext::CRTTISystem::Get()->AddPostRegisterCallback(&PostRegisterTypes);
 
         RED4ext::v1::GameState running{};

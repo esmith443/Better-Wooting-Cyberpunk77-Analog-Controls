@@ -1,14 +1,21 @@
 #include "Analog.hpp"
 #include "Config.hpp"
 #include "GameBindings.hpp"
+#include "GameCompat.hpp"
 #include "InputConfig.hpp"
+
+#include <RED4ext/Detail/AddressHashes.hpp>
+#include <RED4ext/Scripting/Functions.hpp>
 
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -390,6 +397,142 @@ void TestConfig()
 }
 }
 
+namespace Fake
+{
+constexpr uint32_t kFunctionCtor = 3595897725;
+constexpr uint32_t kGlobalFunctionVtable = 3637513294;
+constexpr uint32_t kNextFunctionIndex = 4107604748;
+
+std::set<uint32_t> missing;
+std::map<uint32_t, uintptr_t> addresses;
+
+uintptr_t Resolve(uint32_t aHash)
+{
+    if (missing.count(aHash))
+        return 0;
+    const auto it = addresses.find(aHash);
+    return it == addresses.end() ? 0x1000 + aHash : it->second;
+}
+
+struct Call
+{
+    int count = 0;
+    void* memory = nullptr;
+    uint64_t fullName = 0;
+    uint64_t shortName = 0;
+    bool isNative = false;
+    bool isStatic = false;
+    void* handler = nullptr;
+} call;
+
+RED4ext::CBaseFunction* FunctionCtor(RED4ext::CBaseFunction* aMemory, RED4ext::CName aFullName,
+                                     RED4ext::CName aShortName, RED4ext::CBaseFunction::Flags aFlags)
+{
+    call.count++;
+    call.memory = aMemory;
+    call.fullName = aFullName.hash;
+    call.shortName = aShortName.hash;
+    call.isNative = aFlags.isNative;
+    call.isStatic = aFlags.isStatic;
+    return aMemory;
+}
+
+RED4ext::CGlobalFunction* LegacyCtor(RED4ext::CGlobalFunction* aMemory, RED4ext::CName aFullName,
+                                     RED4ext::CName aShortName, void* aHandler)
+{
+    call.count++;
+    call.memory = aMemory;
+    call.fullName = aFullName.hash;
+    call.shortName = aShortName.hash;
+    call.handler = aHandler;
+    return aMemory;
+}
+
+void Handler()
+{
+}
+}
+
+void TestGameCompat()
+{
+    namespace GC = WA::GameCompat;
+    namespace Hashes = RED4ext::Detail::AddressHashes;
+
+    GC::SetResolver(nullptr);
+    CHECK(GC::Check().mode == GC::Mode::Unsupported);
+    CHECK(GC::Resolve(Hashes::CRTTISystem_Get) == 0);
+
+    GC::SetResolver(&Fake::Resolve);
+    Fake::missing = {};
+    CHECK(GC::Check().mode == GC::Mode::Legacy);
+
+    Fake::missing = {Hashes::CGlobalFunction_ctor};
+    auto report = GC::Check();
+    CHECK(report.mode == GC::Mode::Current);
+    CHECK(report.missing.empty());
+
+    Fake::missing = {Hashes::CGlobalFunction_ctor, Fake::kFunctionCtor};
+    report = GC::Check();
+    CHECK(report.mode == GC::Mode::Unsupported);
+    CHECK(report.missing == "CBaseFunction_ctor");
+    CHECK(GC::ConstructGlobal(nullptr, 1, 2, nullptr) == nullptr);
+
+    Fake::missing = {Hashes::CString_dtor};
+    report = GC::Check();
+    CHECK(report.mode == GC::Mode::Unsupported);
+    CHECK(report.missing == "CString_dtor");
+
+    Fake::missing = {Hashes::OpcodeHandlers};
+    report = GC::Check();
+    CHECK(report.mode == GC::Mode::Unsupported);
+    CHECK(report.missing == "OpcodeHandlers");
+
+    Fake::missing = {Hashes::CGlobalFunction_ctor, Hashes::OpcodeHandlers, Hashes::DynArray_Realloc};
+    report = GC::Check();
+    CHECK(report.mode == GC::Mode::Unsupported);
+    CHECK(report.missing == "DynArray_Realloc, OpcodeHandlers, NativeGlobals");
+
+    std::vector<std::byte> memory(sizeof(RED4ext::CGlobalFunction));
+    uint32_t nextIndex = 7;
+    std::vector<void*> handlers(512);
+    const uintptr_t vtable = 0x7FF712345678;
+    Fake::missing = {Hashes::CGlobalFunction_ctor};
+    Fake::addresses = {
+        {Fake::kFunctionCtor, reinterpret_cast<uintptr_t>(&Fake::FunctionCtor)},
+        {Fake::kGlobalFunctionVtable, vtable},
+        {Fake::kNextFunctionIndex, reinterpret_cast<uintptr_t>(&nextIndex)},
+        {Hashes::OpcodeHandlers, reinterpret_cast<uintptr_t>(handlers.data())},
+    };
+    CHECK(GC::Check().mode == GC::Mode::Current);
+    Fake::call = {};
+    auto* func = GC::ConstructGlobal(memory.data(), 0x1111, 0x2222, reinterpret_cast<void*>(&Fake::Handler));
+    CHECK(func == reinterpret_cast<RED4ext::CGlobalFunction*>(memory.data()));
+    CHECK(Fake::call.count == 1);
+    CHECK(Fake::call.memory == memory.data());
+    CHECK(Fake::call.fullName == 0x1111 && Fake::call.shortName == 0x2222);
+    CHECK(Fake::call.isNative && Fake::call.isStatic);
+    CHECK(*reinterpret_cast<uintptr_t*>(memory.data()) == vtable);
+    CHECK(func->regIndex == 262);
+    CHECK(nextIndex == 8);
+    CHECK(handlers[262] == reinterpret_cast<void*>(&Fake::Handler));
+    GC::ConstructGlobal(memory.data(), 0x3333, 0x3333, nullptr);
+    CHECK(func->regIndex == 263 && nextIndex == 9);
+
+    Fake::missing = {};
+    Fake::addresses = {{Hashes::CGlobalFunction_ctor, reinterpret_cast<uintptr_t>(&Fake::LegacyCtor)}};
+    CHECK(GC::Check().mode == GC::Mode::Legacy);
+    Fake::call = {};
+    nextIndex = 7;
+    func = GC::ConstructGlobal(memory.data(), 0x4444, 0x5555, reinterpret_cast<void*>(&Fake::Handler));
+    CHECK(func == reinterpret_cast<RED4ext::CGlobalFunction*>(memory.data()));
+    CHECK(Fake::call.count == 1 && Fake::call.fullName == 0x4444 && Fake::call.shortName == 0x5555);
+    CHECK(Fake::call.handler == reinterpret_cast<void*>(&Fake::Handler));
+    CHECK(nextIndex == 7);
+
+    GC::SetResolver(nullptr);
+    Fake::addresses = {};
+}
+
 int main(int argc, char** argv)
 {
     std::printf("curve\n");
@@ -409,6 +552,8 @@ int main(int argc, char** argv)
     }
     std::printf("config\n");
     TestConfig();
+    std::printf("game compat\n");
+    TestGameCompat();
 
     std::printf("\n%d checks, %d failed\n", s_checks, s_failures);
     return s_failures == 0 ? 0 : 1;

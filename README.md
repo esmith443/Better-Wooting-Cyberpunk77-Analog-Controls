@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/esmith443/Better-Wooting-Cyberpunk77-Analog-Controls/releases/latest"><img src="https://img.shields.io/github/v/release/esmith443/Better-Wooting-Cyberpunk77-Analog-Controls?style=for-the-badge&label=release&color=FCEE0A&labelColor=0A0A0D" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/cyberpunk_2077-2.5-FCEE0A?style=for-the-badge&labelColor=0A0A0D" alt="Cyberpunk 2077 2.5">
+  <img src="https://img.shields.io/badge/cyberpunk_2077-2.51-FCEE0A?style=for-the-badge&labelColor=0A0A0D" alt="Cyberpunk 2077 2.51">
   <img src="https://img.shields.io/badge/wooting-analog-5EF6FF?style=for-the-badge&labelColor=0A0A0D" alt="Wooting analog">
   <img src="https://img.shields.io/badge/red4ext-plugin-FF003C?style=for-the-badge&labelColor=0A0A0D" alt="RED4ext plugin">
 </p>
@@ -34,7 +34,7 @@
 
 1. Grab `WootingAnalog-x.y.z.zip` from [Releases](https://github.com/esmith443/Better-Wooting-Cyberpunk77-Analog-Controls/releases/latest).
 2. **Vortex:** Mods → *Install From File* → pick the zip → Deploy.<br>
-   **Manual:** copy the zip's `red4ext` and `r6` folders into your `Cyberpunk 2077` folder.
+   **Manual:** copy the zip's `red4ext` folder into your `Cyberpunk 2077` folder.
 3. Wootility → Settings → Gamepad mode → **None**.
 4. Load a save. The HUD says `Wooting ... detected`.
 5. Restart once more: analog throttle and brake come online from the second launch.
@@ -42,7 +42,9 @@
 > [!WARNING]
 > Ran the old *Analog Keyboard Movement and Driving Binds* mod? Verify your game files first, it overwrote `inputUserMappings.xml`.
 
-**Uninstall:** remove it in Vortex, or delete `red4ext/plugins/WootingAnalog` and `r6/scripts/WootingAnalog`.
+**Upgrading from 1.2.6 or older by hand?** Delete `r6/scripts/WootingAnalog`. Scripts now ride inside the plugin folder.
+
+**Uninstall:** remove it in Vortex, or delete `red4ext/plugins/WootingAnalog`.
 
 <img src="media/h-tuning.svg" width="100%" alt="04 Tune-up">
 
@@ -77,6 +79,7 @@ Visual Studio 2022+ with the C++ workload. Output lands in `dist/`.
 
 <img src="media/h-flatlined.svg" width="100%" alt="07 Flatlined?">
 
+- **Game closes right at launch** · a RED4ext plugin built for an older patch. Since 1.2.7 this one switches itself off instead and says why in its log; update or disable the others.
 - **HUD says `Wooting Analog off: ...`** · it names the missing piece: keyboard, SDK or Input Loader.
 - **No HUD message at all** · another mod broke redscript. Check `r6/logs/redscript_rCURRENT.log`.
 - **Everything else** · `red4ext/logs/WootingAnalog-*.log` and `red4ext/plugins/WootingAnalog/WootingAnalog.status.txt`.

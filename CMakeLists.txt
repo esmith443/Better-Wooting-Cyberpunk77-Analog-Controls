@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(WootingAnalog VERSION 1.2.6 LANGUAGES CXX RC)
+project(WootingAnalog VERSION 1.2.7 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,7 @@ target_link_libraries(wa_core PUBLIC shell32 ole32)
 add_library(WootingAnalog SHARED
   src/Core.cpp
   src/EventInjector.cpp
+  src/GameCompat.cpp
   src/Main.cpp
   src/Natives.cpp
   src/XInputHook.cpp
@@ -45,9 +46,9 @@ add_executable(WootingAnalogCheck tools/WootingAnalogCheck.cpp)
 target_compile_options(WootingAnalogCheck PRIVATE ${WA_COMPILE_OPTIONS})
 target_link_libraries(WootingAnalogCheck PRIVATE wa_core)
 
-add_executable(UnitTests tests/UnitTests.cpp)
+add_executable(UnitTests tests/UnitTests.cpp src/GameCompat.cpp)
 target_compile_options(UnitTests PRIVATE ${WA_COMPILE_OPTIONS})
-target_link_libraries(UnitTests PRIVATE wa_core)
+target_link_libraries(UnitTests PRIVATE wa_core RED4ext::SDK)
 
 add_executable(HookTests tests/HookTests.cpp src/XInputHook.cpp)
 target_compile_options(HookTests PRIVATE ${WA_COMPILE_OPTIONS})

@@ -34,7 +34,7 @@ foreach ($file in 'WootingAnalog.dll', 'WootingAnalogCheck.exe') {
 
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 $pluginDir = Join-Path $mod 'red4ext\plugins\WootingAnalog'
-$scriptDir = Join-Path $mod 'r6\scripts\WootingAnalog'
+$scriptDir = Join-Path $pluginDir 'scripts'
 New-Item -ItemType Directory -Force $pluginDir, $scriptDir | Out-Null
 
 Copy-Item (Join-Path $BuildDir 'WootingAnalog.dll') $pluginDir

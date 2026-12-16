@@ -1,10 +1,15 @@
 #include "Natives.hpp"
 
 #include "Core.hpp"
+#include "GameCompat.hpp"
+#include "Log.hpp"
 #include "Version.hpp"
 
 #include <RED4ext/RED4ext.hpp>
 
+#include <cstring>
+#include <initializer_list>
+#include <iterator>
 #include <string>
 
 namespace WA::Natives
@@ -94,83 +99,65 @@ void GetValue(RED4ext::IScriptable*, RED4ext::CStackFrame* aFrame, float* aOut, 
     if (aOut)
         *aOut = Core::GetValue(index);
 }
+
+struct Param
+{
+    const char* type;
+    const char* name;
+};
+
+template<typename Handler>
+bool Add(RED4ext::CRTTISystem* aRtti, const char* aName, Handler aHandler, std::initializer_list<Param> aParams,
+         const char* aReturnType = nullptr)
+{
+    RED4ext::Memory::RTTIFunctionAllocator allocator;
+    auto memory = allocator.Alloc<RED4ext::CGlobalFunction>();
+    if (!memory)
+    {
+        WA_LOG_ERROR("Script function %s: out of memory", aName);
+        return false;
+    }
+
+    std::memset(static_cast<void*>(memory), 0, sizeof(RED4ext::CGlobalFunction));
+    const auto name = RED4ext::CNamePool::Add(aName);
+    auto func = GameCompat::ConstructGlobal(memory, name.hash, name.hash, reinterpret_cast<void*>(aHandler));
+    if (!func)
+    {
+        WA_LOG_ERROR("Script function %s: not supported on this game version", aName);
+        return false;
+    }
+
+    func->flags = {.isNative = true, .isStatic = true};
+    for (const auto& param : aParams)
+        func->AddParam(param.type, param.name);
+    if (aReturnType)
+        func->SetReturnType(aReturnType);
+    aRtti->RegisterFunction(func);
+    return true;
+}
 }
 
 void Register()
 {
     auto rtti = RED4ext::CRTTISystem::Get();
-    const RED4ext::CBaseFunction::Flags flags = {.isNative = true, .isStatic = true};
+    const bool added[] = {
+        Add(rtti, "WootingAnalog_SetContext", &SetContext, {{"Int32", "context"}}),
+        Add(rtti, "WootingAnalog_SetOption", &SetOption, {{"String", "name"}, {"Float", "value"}}),
+        Add(rtti, "WootingAnalog_GetStatus", &GetStatus, {}, "String"),
+        Add(rtti, "WootingAnalog_GetDeviceName", &GetDeviceName, {}, "String"),
+        Add(rtti, "WootingAnalog_GetVersion", &GetVersion, {}, "String"),
+        Add(rtti, "WootingAnalog_IsActive", &IsActive, {}, "Bool"),
+        Add(rtti, "WootingAnalog_TakeAnnouncement", &TakeAnnouncement, {}, "String"),
+        Add(rtti, "WootingAnalog_Log", &Log, {{"String", "message"}}),
+        Add(rtti, "WootingAnalog_IsDebug", &IsDebug, {}, "Bool"),
+        Add(rtti, "WootingAnalog_TakeSnapshotRequest", &TakeSnapshotRequest, {}, "Bool"),
+        Add(rtti, "WootingAnalog_GetValue", &GetValue, {{"Int32", "index"}}, "Float"),
+    };
 
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_SetContext", "WootingAnalog_SetContext", &SetContext);
-        func->flags = flags;
-        func->AddParam("Int32", "context");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_SetOption", "WootingAnalog_SetOption", &SetOption);
-        func->flags = flags;
-        func->AddParam("String", "name");
-        func->AddParam("Float", "value");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_GetStatus", "WootingAnalog_GetStatus", &GetStatus);
-        func->flags = flags;
-        func->SetReturnType("String");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func =
-            RED4ext::CGlobalFunction::Create("WootingAnalog_GetDeviceName", "WootingAnalog_GetDeviceName", &GetDeviceName);
-        func->flags = flags;
-        func->SetReturnType("String");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_GetVersion", "WootingAnalog_GetVersion", &GetVersion);
-        func->flags = flags;
-        func->SetReturnType("String");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_IsActive", "WootingAnalog_IsActive", &IsActive);
-        func->flags = flags;
-        func->SetReturnType("Bool");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_TakeAnnouncement", "WootingAnalog_TakeAnnouncement",
-                                                     &TakeAnnouncement);
-        func->flags = flags;
-        func->SetReturnType("String");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_Log", "WootingAnalog_Log", &Log);
-        func->flags = flags;
-        func->AddParam("String", "message");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_IsDebug", "WootingAnalog_IsDebug", &IsDebug);
-        func->flags = flags;
-        func->SetReturnType("Bool");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_TakeSnapshotRequest",
-                                                     "WootingAnalog_TakeSnapshotRequest", &TakeSnapshotRequest);
-        func->flags = flags;
-        func->SetReturnType("Bool");
-        rtti->RegisterFunction(func);
-    }
-    {
-        auto func = RED4ext::CGlobalFunction::Create("WootingAnalog_GetValue", "WootingAnalog_GetValue", &GetValue);
-        func->flags = flags;
-        func->AddParam("Int32", "index");
-        func->SetReturnType("Float");
-        rtti->RegisterFunction(func);
-    }
+    int count = 0;
+    for (const bool ok : added)
+        count += ok ? 1 : 0;
+    WA_LOG_INFO("Script functions: %d/%d registered (%s path)", count, static_cast<int>(std::size(added)),
+                GameCompat::ModeName(GameCompat::GetMode()));
 }
 }

@@ -1,9 +1,9 @@
 #include "EventInjector.hpp"
 
+#include "GameCompat.hpp"
 #include "Log.hpp"
 
 #include <RED4ext/Containers/DynArray.hpp>
-#include <RED4ext/Relocation.hpp>
 
 #include <array>
 #include <atomic>
@@ -41,8 +41,7 @@ struct RawInputData
     uint32_t unk18;
     uint64_t unk20;
     uint64_t unk28;
-    uint32_t device;
-    uint32_t unk34;
+    uint64_t device;
     uint64_t unk38;
     uint64_t unk40;
 };
@@ -74,7 +73,7 @@ std::atomic<unsigned long long> s_masked{0};
 
 RawInputData s_padTemplate{};
 bool s_havePadTemplate = false;
-uint32_t s_keyboardDeviceId = 0;
+uint64_t s_keyboardDeviceId = 0;
 bool s_haveKeyboard = false;
 std::unordered_map<uint64_t, int> s_loggedCombos;
 int s_loggedLines = 0;
@@ -108,7 +107,7 @@ void LogEvent(const char* aWhere, const RawInputData& aInput)
 {
     if (s_loggedLines >= 400)
         return;
-    const uint64_t combo = (static_cast<uint64_t>(aInput.key) << 40) | (static_cast<uint64_t>(aInput.action) << 32) |
+    const uint64_t combo = (static_cast<uint64_t>(aInput.key) << 40) ^ (static_cast<uint64_t>(aInput.action) << 32) ^
                            aInput.device;
     if (++s_loggedCombos[combo] > 3)
         return;
@@ -119,8 +118,8 @@ void LogEvent(const char* aWhere, const RawInputData& aInput)
     size_t used = 0;
     for (size_t i = offsetof(RawInputData, mouseX) / 4; i < sizeof(RawInputData) / 4 && used + 10 < sizeof(hex); ++i)
         used += std::snprintf(hex + used, sizeof(hex) - used, "%08X ", words[i]);
-    WA_LOG_INFO("raw %s key=%d act=%d val=%.4f device=%08X | %s", aWhere, aInput.key, aInput.action, aInput.value,
-                aInput.device, hex);
+    WA_LOG_INFO("raw %s key=%d act=%d val=%.4f device=%016llX | %s", aWhere, aInput.key, aInput.action, aInput.value,
+                static_cast<unsigned long long>(aInput.device), hex);
 }
 
 void Push(RawInputBuffer& aBuffer, int32_t aKey, float aValue)
@@ -167,7 +166,7 @@ void Inject(RawInputBuffer& aBuffer)
     s_last.rt = pad.rt;
 }
 
-void SamplePadEvent(const RawInputData& aInput, uint32_t aOriginalDevice)
+void SamplePadEvent(const RawInputData& aInput, uint64_t aOriginalDevice)
 {
     const size_t index = static_cast<size_t>(aInput.key - kPadLeftTrigger);
     const auto now = Clock::now();
@@ -175,8 +174,8 @@ void SamplePadEvent(const RawInputData& aInput, uint32_t aOriginalDevice)
         return;
     s_lastSample[index] = now;
     static constexpr const char* kNames[] = {"left trigger", "right trigger", "stick x", "stick y"};
-    WA_LOG_DEBUG("pad event %s = %.3f, device %08X -> %08X", kNames[index], aInput.value, aOriginalDevice,
-                 aInput.device);
+    WA_LOG_DEBUG("pad event %s = %.3f, device %016llX -> %016llX", kNames[index], aInput.value,
+                 static_cast<unsigned long long>(aOriginalDevice), static_cast<unsigned long long>(aInput.device));
 }
 
 void Detour(void* aInkSystem, uint64_t aFrame, RawInputBuffer& aBuffer)
@@ -196,7 +195,7 @@ void Detour(void* aInkSystem, uint64_t aFrame, RawInputBuffer& aBuffer)
             if (IsKeyboardKey(input))
             {
                 if (!s_haveKeyboard || s_keyboardDeviceId != input.device)
-                    WA_LOG_DEBUG("Keyboard device id %08X", input.device);
+                    WA_LOG_DEBUG("Keyboard device id %016llX", static_cast<unsigned long long>(input.device));
                 s_keyboardDeviceId = input.device;
                 s_haveKeyboard = true;
             }
@@ -212,7 +211,7 @@ void Detour(void* aInkSystem, uint64_t aFrame, RawInputBuffer& aBuffer)
                     s_padTemplate = input;
                     s_havePadTemplate = true;
                 }
-                const uint32_t original = input.device;
+                const uint64_t original = input.device;
                 if (keyboardDevice && !realPad && (s_haveKeyboard || s_keyboardDeviceId))
                 {
                     input.device = s_keyboardDeviceId;
@@ -249,7 +248,7 @@ bool Install(Provider aProvider, RealPadQuery aRealPad, const AttachFn& aAttach)
     if (IsInstalled())
         return true;
 
-    const auto target = reinterpret_cast<void*>(RED4ext::UniversalRelocBase::Resolve(kProcessInputEventsHash));
+    const auto target = reinterpret_cast<void*>(GameCompat::Resolve(kProcessInputEventsHash));
     if (!target)
     {
         WA_LOG_ERROR("inkSystem::ProcessInputEvents not found in the address library");
